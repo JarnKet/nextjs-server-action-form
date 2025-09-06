@@ -1,9 +1,11 @@
+// app/actions.ts
+
 "use server";
 
 import { revalidatePath } from "next/cache";
-import { z } from "zod"; // Import Zod
+import { z } from "zod";
 
-// State ที่ Action จะ return
+// State interface remains the same
 export interface FormState {
     success: boolean;
     message: string;
@@ -12,45 +14,65 @@ export interface FormState {
     };
 }
 
-// ... (array 'messages' เหมือนเดิม) ...
-const messages: { text: string; id: number }[] = [{ text: "สวัสดี!", id: 1 }];
-
-// 1. สร้าง Schema ด้วย Zod
+// Zod schema remains the same
 const MessageSchema = z.object({
     message: z
         .string()
         .min(3, { message: "ข้อความต้องมีอย่างน้อย 3 ตัวอักษร" }),
 });
 
+// --- CHANGE 1: Use the DummyJSON API endpoint ---
+const EXTERNAL_API_URL = "https://dummyjson.com/posts/add";
+
 export async function addMessage(
     prevState: FormState,
     formData: FormData
 ): Promise<FormState> {
-    // 2. แปลง FormData เป็น Object ธรรมดา
-    const rawFormData = {
+    // Validation logic remains the same
+    const validatedFields = MessageSchema.safeParse({
         message: formData.get("message"),
-    };
+    });
 
-    // 3. ตรวจสอบข้อมูลด้วย Zod
-    const validatedFields = MessageSchema.safeParse(rawFormData);
-
-    // 4. ถ้าข้อมูลไม่ถูกต้อง ให้คืนค่า error กลับไป
     if (!validatedFields.success) {
         return {
             success: false,
-            message: "การตรวจสอบข้อมูลล้มเหลว",
+            message: "Validation failed",
             errors: validatedFields.error.flatten().fieldErrors,
         };
     }
 
-    // ถ้าข้อมูลถูกต้อง, ดำเนินการต่อ
-    await new Promise((resolve) => setTimeout(resolve, 1000));
+    try {
+        const response = await fetch(EXTERNAL_API_URL, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            // --- CHANGE 2: Adjust the body to match DummyJSON's requirements ---
+            body: JSON.stringify({
+                title: validatedFields.data.message, // We'll send our message as the 'title'
+                userId: 5, // The API requires a userId, so we'll just add a fake one
+            }),
+        });
 
-    const newMessage = { text: validatedFields.data.message, id: Date.now() };
-    messages.push(newMessage);
-    console.log("ข้อความใหม่:", messages);
+        if (!response.ok) {
+            const errorData = await response.json();
+            return {
+                success: false,
+                message: `API Error: ${
+                    errorData.message || "Something went wrong"
+                }`,
+            };
+        }
 
-    revalidatePath("/");
+        // Optional: Log the successful response from the API to see what it returns
+        const newPost = await response.json();
+        console.log("Successfully created post:", newPost);
 
-    return { success: true, message: "เพิ่มข้อความสำเร็จ!" };
+        revalidatePath("/");
+        return { success: true, message: "Message sent to DummyJSON API!" };
+    } catch (error) {
+        console.error("Fetch Error:", error);
+        return {
+            success: false,
+            message: "Could not connect to the API. Please try again.",
+        };
+    }
 }
